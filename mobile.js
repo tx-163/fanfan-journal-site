@@ -360,16 +360,19 @@ $('app').addEventListener('pointerup',()=>{
 })
 $('app').addEventListener('pointercancel',()=>{resizing=null})
 
-/* 量化模型优先（最小最快），失败回退 fp16；推理代理到 Worker，不卡主线程 */
+/* 量化模型优先，逐级回退；主线程推理以兼容各 WebView/手机浏览器 */
 async function runRemove(mod,file){
   const fn=mod.removeBackground||mod.default
-  const modes=['isnet_quint8','isnet_fp16']
+  const modes=['isnet_quint8','isnet_fp16','isnet']
   let lastErr=null
   for(const m of modes){
-    try{return await fn(file,{model:m,proxyToWorker:true,device:'cpu',rescale:true})}
-    catch(e){lastErr=e}
+    try{return await fn(file,{model:m,device:'cpu',rescale:true})}
+    catch(e){lastErr=e;console.warn('抠图模型 '+m+' 失败',e)}
   }
   throw lastErr||new Error('抠图失败')
+}
+function blobToDataURL(blob){
+  return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(blob)})
 }
 async function removeAndOutline(file){
   const mod=await loadBgModule()
@@ -406,6 +409,9 @@ async function removeAndOutline(file){
     }
     x.clearRect(0,0,W,H);x.putImageData(out,0,0)
     return c.toDataURL('image/webp',.78)
+  }catch(OutlineErr){
+    console.warn('描边处理失败，改用无描边贴纸',OutlineErr)
+    return await blobToDataURL(blob)
   }finally{URL.revokeObjectURL(url)}
 }
 const originalReadPhoto=readPhoto
@@ -416,7 +422,7 @@ readPhoto=async function(file){
     if(cutout.length>1000000)throw Error('贴纸图片过大，请换一张更清晰简单的照片')
     return {full:original.full,thumb:cutout}
   }catch(error){
-    throw Error('自动抠图未完成，请检查网络后重试。'+(error.message||''))
+    throw Error('自动抠图未完成：'+(error.message||'模型加载或识别失败，请稍后重试'))
   }finally{if(status)status.textContent=''}
 }
 render()
