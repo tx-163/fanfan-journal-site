@@ -348,7 +348,7 @@ function demo(){
 async function readPhoto(file){
   const objectUrl=URL.createObjectURL(file)
   try{
-    const picture=new Image();picture.src=objectUrl;await picture.decode()
+    const picture=await new Promise((res,rej)=>{const im=new Image();const t=setTimeout(()=>rej(new Error('图片加载超时')),15000);im.onload=()=>{clearTimeout(t);res(im)};im.onerror=()=>{clearTimeout(t);rej(new Error('图片读取失败'))};im.src=objectUrl})
     const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d')
     const resize=(max,quality)=>{
       const factor=Math.min(1,max/Math.max(picture.width,picture.height))
@@ -364,7 +364,7 @@ async function download(title,description,pictures,bg,footer=''){
   const ctx=canvas.getContext('2d')
   ctx.fillStyle=bg;ctx.fillRect(0,0,840,960);ctx.fillStyle='#382c22';ctx.font='bold 46px sans-serif';ctx.fillText(title,34,68);ctx.font='24px sans-serif';ctx.fillText(description,34,111)
   for(const p of pictures){
-    const image=new Image();image.src=p.src;await image.decode()
+    const image=await new Promise((res,rej)=>{const im=new Image();const t=setTimeout(()=>rej(new Error('图片加载超时')),15000);im.onload=()=>{clearTimeout(t);res(im)};im.onerror=()=>{clearTimeout(t);rej(new Error('图片读取失败'))};im.src=p.src})
     const size=p.size, x=36+p.x*(768-size)/100,y=154+p.y*(675-size)/100,side=Math.min(image.width,image.height)
     ctx.fillStyle='#fffaf1';ctx.fillRect(x-4,y-4,size+8,size+8);ctx.drawImage(image,(image.width-side)/2,(image.height-side)/2,side,side,x,y,size,size)
   }
