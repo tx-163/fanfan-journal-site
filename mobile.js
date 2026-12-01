@@ -23,11 +23,21 @@ const idleLoadBg=()=>{try{loadBgModule()}catch(_){}}
 if('requestIdleCallback' in window)requestIdleCallback(idleLoadBg,{timeout:2500})
 else setTimeout(idleLoadBg,1200)
 
+/* 用 onload 包装解码，兼容不支持/挂起 decode() 的 WebView */
+function loadImage(url){
+  return new Promise((res,rej)=>{
+    const im=new Image()
+    const timer=setTimeout(()=>rej(new Error('图片加载超时')),15000)
+    im.onload=()=>{clearTimeout(timer);res(im)}
+    im.onerror=()=>{clearTimeout(timer);rej(new Error('图片读取失败'))}
+    im.src=url
+  })
+}
 /* 上传后先缩到模型输入尺寸，减少解码与推理开销 */
-async function shrinkImageFile(file,maxSide=720,quality=.85){
+async function shrinkImageFile(file,maxSide=640,quality=.85){
   const url=URL.createObjectURL(file)
   try{
-    const im=new Image();im.src=url;await im.decode()
+    const im=await loadImage(url)
     const scale=Math.min(1,maxSide/Math.max(im.width,im.height))
     const w=Math.max(1,Math.round(im.width*scale)),h=Math.max(1,Math.round(im.height*scale))
     const c=document.createElement('canvas');c.width=w;c.height=h
@@ -237,7 +247,7 @@ $('app').addEventListener('change',async e=>{
   const file=e.target.files?.[0];if(!file)return
   if(!file.type.startsWith('image/')){toast('请选择图片文件');return}
   const url=URL.createObjectURL(file)
-  try{const im=new Image();im.src=url;await im.decode();const canvas=document.createElement('canvas');canvas.width=720;canvas.height=1008;const ctx=canvas.getContext('2d');const scale=Math.max(canvas.width/im.width,canvas.height/im.height),w=im.width*scale,h=im.height*scale;ctx.drawImage(im,(canvas.width-w)/2,(canvas.height-h)/2,w,h);customWallBackground=canvas.toDataURL('image/jpeg',.76);localStorage.setItem(wallBackgroundKey,customWallBackground);localStorage.setItem('fanfan-wall-background-mode-v1','custom');wallBackgroundCustom=true;backgroundChooser=false;render();toast('背景已更新')}
+  try{const im=await loadImage(url);const canvas=document.createElement('canvas');canvas.width=720;canvas.height=1008;const ctx=canvas.getContext('2d');const scale=Math.max(canvas.width/im.width,canvas.height/im.height),w=im.width*scale,h=im.height*scale;ctx.drawImage(im,(canvas.width-w)/2,(canvas.height-h)/2,w,h);customWallBackground=canvas.toDataURL('image/jpeg',.76);localStorage.setItem(wallBackgroundKey,customWallBackground);localStorage.setItem('fanfan-wall-background-mode-v1','custom');wallBackgroundCustom=true;backgroundChooser=false;render();toast('背景已更新')}
   catch(error){toast('背景图片保存失败，请换一张')}
   finally{URL.revokeObjectURL(url)}
 })
@@ -248,7 +258,7 @@ $('app').addEventListener('change',async e=>{
   if(!file.type.startsWith('image/')){toast('请选择图片文件');return}
   const url=URL.createObjectURL(file)
   try{
-    const im=new Image();im.src=url;await im.decode()
+    const im=await loadImage(url)
     const c=document.createElement('canvas');c.width=c.height=160
     const ctx=c.getContext('2d'),side=Math.min(im.width,im.height)
     ctx.drawImage(im,(im.width-side)/2,(im.height-side)/2,side,side,0,0,160,160)
@@ -380,7 +390,7 @@ async function removeAndOutline(file){
   const blob=await runRemove(mod,shrunk)
   const url=URL.createObjectURL(blob)
   try{
-    const im=new Image();im.src=url;await im.decode()
+    const im=await loadImage(url)
     const side=360,scale=Math.min(1,(side-20)/Math.max(im.width,im.height))
     const w=Math.max(1,Math.round(im.width*scale)),h=Math.max(1,Math.round(im.height*scale))
     const c=document.createElement('canvas');c.width=w+20;c.height=h+20
