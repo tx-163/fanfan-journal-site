@@ -360,14 +360,25 @@ $('app').addEventListener('pointerup',()=>{
 })
 $('app').addEventListener('pointercancel',()=>{resizing=null})
 
+/* 量化模型优先（最小最快），失败回退 fp16；推理代理到 Worker，不卡主线程 */
+async function runRemove(mod,file){
+  const fn=mod.removeBackground||mod.default
+  const modes=['isnet_quint8','isnet_fp16']
+  let lastErr=null
+  for(const m of modes){
+    try{return await fn(file,{model:m,proxyToWorker:true,device:'cpu',rescale:true})}
+    catch(e){lastErr=e}
+  }
+  throw lastErr||new Error('抠图失败')
+}
 async function removeAndOutline(file){
   const mod=await loadBgModule()
-  const shrunk=await shrinkImageFile(file,720,.85)
-  const blob=await (mod.removeBackground||mod.default)(shrunk,{model:'isnet'})
+  const shrunk=await shrinkImageFile(file,640,.85)
+  const blob=await runRemove(mod,shrunk)
   const url=URL.createObjectURL(blob)
   try{
     const im=new Image();im.src=url;await im.decode()
-    const side=420,scale=Math.min(1,(side-20)/Math.max(im.width,im.height))
+    const side=360,scale=Math.min(1,(side-20)/Math.max(im.width,im.height))
     const w=Math.max(1,Math.round(im.width*scale)),h=Math.max(1,Math.round(im.height*scale))
     const c=document.createElement('canvas');c.width=w+20;c.height=h+20
     const x=c.getContext('2d');x.drawImage(im,10,10,w,h)
