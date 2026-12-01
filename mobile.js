@@ -1,5 +1,40 @@
 /* Mobile presentation layer. The journal and storage logic lives in the preview above. */
 const asset=''
+
+/* ---- 抠图库加载：模块缓存 + CDN 容错 + 空闲预加载 ---- */
+let bgModPromise=null
+function loadBgModule(){
+  if(bgModPromise)return bgModPromise
+  const urls=[
+    'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm',
+    'https://unpkg.com/@imgly/background-removal@1.7.0/+esm'
+  ]
+  bgModPromise=(async()=>{
+    let lastErr=null
+    for(const url of urls){
+      try{return await import(url)}catch(e){lastErr=e}
+    }
+    throw lastErr||new Error('抠图库加载失败')
+  })()
+  bgModPromise.catch(()=>{bgModPromise=null})
+  return bgModPromise
+}
+const idleLoadBg=()=>{try{loadBgModule()}catch(_){}}
+if('requestIdleCallback' in window)requestIdleCallback(idleLoadBg,{timeout:2500})
+else setTimeout(idleLoadBg,1200)
+
+/* 上传后先缩到模型输入尺寸，减少解码与推理开销 */
+async function shrinkImageFile(file,maxSide=720,quality=.85){
+  const url=URL.createObjectURL(file)
+  try{
+    const im=new Image();im.src=url;await im.decode()
+    const scale=Math.min(1,maxSide/Math.max(im.width,im.height))
+    const w=Math.max(1,Math.round(im.width*scale)),h=Math.max(1,Math.round(im.height*scale))
+    const c=document.createElement('canvas');c.width=w;c.height=h
+    c.getContext('2d').drawImage(im,0,0,w,h)
+    return await new Promise((res,rej)=>c.toBlob(b=>b?res(b):rej(new Error('图片编码失败')),'image/jpeg',quality))
+  }finally{URL.revokeObjectURL(url)}
+}
 const customCategoryKey='fanfan-custom-categories-v1'
 const categoryListKey='fanfan-category-list-v1'
 try{
@@ -158,6 +193,7 @@ async function upgradeLegacyStickers(){
         edit('saveMeal',{...meal,photo:{...meal.photo,thumb:cutout}})
         changed=true
       }catch(error){legacyFailed.add(meal.id);toast('旧照片抠图失败，请检查网络后重新上传')}
+      await new Promise(r=>setTimeout(r,0))
     }
   }finally{upgradingLegacy=false;if(['wall','day'].includes(view)&&changed)render();else if(indicator)indicator.hidden=true}
 }
@@ -231,16 +267,12 @@ $('app').addEventListener('change',async e=>{
   if(save)save.disabled=true
   const objectUrl=URL.createObjectURL(file)
   try{
-    const image=new Image();image.src=objectUrl;await image.decode()
-    await Promise.resolve(file)
-      .then(async cropped=>{
-        const task=readPhoto(cropped);photoPending=task
-        try{
-          const photo=await task
-          editMeal.photo=photo
-          if($('imagePreview'))$('imagePreview').innerHTML=img(photo.full,'4:3照片预览','pic')
-        }finally{if(photoPending===task)photoPending=null}
-      })
+    const task=readPhoto(file);photoPending=task
+    try{
+      const photo=await task
+      editMeal.photo=photo
+      if($('imagePreview'))$('imagePreview').innerHTML=img(photo.full,'4:3照片预览','pic')
+    }finally{if(photoPending===task)photoPending=null}
   }catch(error){if(error!=='cancel')toast(error.message||'照片处理失败，请重试')}
   finally{URL.revokeObjectURL(objectUrl);field.value='';if(save)save.disabled=false}
 })
@@ -329,29 +361,40 @@ $('app').addEventListener('pointerup',()=>{
 $('app').addEventListener('pointercancel',()=>{resizing=null})
 
 async function removeAndOutline(file){
-  const mod=await import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm')
-  const blob=await (mod.removeBackground||mod.default)(file,{model:'isnet'})
+  const mod=await loadBgModule()
+  const shrunk=await shrinkImageFile(file,720,.85)
+  const blob=await (mod.removeBackground||mod.default)(shrunk,{model:'isnet'})
   const url=URL.createObjectURL(blob)
   try{
     const im=new Image();im.src=url;await im.decode()
-    const side=520,scale=Math.min(1,(side-20)/Math.max(im.width,im.height))
+    const side=420,scale=Math.min(1,(side-20)/Math.max(im.width,im.height))
     const w=Math.max(1,Math.round(im.width*scale)),h=Math.max(1,Math.round(im.height*scale))
     const c=document.createElement('canvas');c.width=w+20;c.height=h+20
     const x=c.getContext('2d');x.drawImage(im,10,10,w,h)
     const base=x.getImageData(0,0,c.width,c.height),out=x.createImageData(c.width,c.height)
-    const a=base.data,b=out.data,W=c.width,H=c.height
+    const a=base.data,b=out.data,W=c.width,H=c.height,n=W*H
+    const opaque=new Uint8Array(n),stroke=new Uint8Array(n)
+    for(let p=0;p<n;p++)if(a[p*4+3]>16)opaque[p]=1
+    /* 由主体像素向外膨胀一圈作为白色描边，避免逐像素大邻域扫描 */
+    const R=5
     for(let y=0;y<H;y++)for(let xx=0;xx<W;xx++){
-      const i=(y*W+xx)*4;if(a[i+3]>16)continue
-      let edge=false
-      for(let dy=-7;dy<=7&&!edge;dy++)for(let dx=-7;dx<=7;dx++){
-        if(dx*dx+dy*dy>49)continue
-        const nx=xx+dx,ny=y+dy
-        if(nx>=0&&ny>=0&&nx<W&&ny<H&&a[(ny*W+nx)*4+3]>80){edge=true;break}
+      const p=y*W+xx;if(!opaque[p])continue
+      for(let dy=-R;dy<=R;dy++){
+        const ny=y+dy;if(ny<0||ny>=H)continue
+        for(let dx=-R;dx<=R;dx++){
+          const nx=xx+dx;if(nx<0||nx>=W)continue
+          const q=ny*W+nx;if(!opaque[q])stroke[q]=1
+        }
       }
-      if(edge){b[i]=b[i+1]=b[i+2]=255;b[i+3]=255}
     }
-    x.clearRect(0,0,W,H);x.putImageData(out,0,0);x.drawImage(im,10,10,w,h)
-    return c.toDataURL('image/webp',.82)
+    for(let p=0;p<n;p++){
+      const i=p*4
+      if(opaque[p]){b[i]=a[i];b[i+1]=a[i+1];b[i+2]=a[i+2];b[i+3]=a[i+3]}
+      else if(stroke[p]){b[i]=b[i+1]=b[i+2]=255;b[i+3]=255}
+      else{b[i+3]=0}
+    }
+    x.clearRect(0,0,W,H);x.putImageData(out,0,0)
+    return c.toDataURL('image/webp',.78)
   }finally{URL.revokeObjectURL(url)}
 }
 const originalReadPhoto=readPhoto
