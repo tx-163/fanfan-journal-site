@@ -210,9 +210,9 @@ async function upgradeLegacyStickers(){
 actions.exportWall=async()=>{
   const p=wallData(),canvas=document.createElement('canvas');canvas.width=1080;canvas.height=1512
   const ctx=canvas.getContext('2d');ctx.fillStyle=p.layout.background===0?'#fff':j.backgrounds[p.layout.background];ctx.fillRect(0,0,1080,1512)
-  if(wallBackgroundCustom&&customWallBackground){const background=new Image();background.src=customWallBackground;await background.decode();const scale=Math.max(1080/background.width,1512/background.height),w=background.width*scale,h=background.height*scale;ctx.drawImage(background,(1080-w)/2,(1512-h)/2,w,h)}
+  if(wallBackgroundCustom&&customWallBackground){const background=await loadImage(customWallBackground);const scale=Math.max(1080/background.width,1512/background.height),w=background.width*scale,h=background.height*scale;ctx.drawImage(background,(1080-w)/2,(1512-h)/2,w,h)}
   for(const t of p.tiles){
-    const im=new Image();im.src=t.m.photo.thumb;await im.decode()
+    const im=await loadImage(t.m.photo.thumb)
     const side=t.size/100*1080,x=t.x/100*(1080-side),y=t.y/100*(1512-side)
     const fit=Math.min(side/im.width,side/im.height),w=im.width*fit,h=im.height*fit
     ctx.drawImage(im,x+(side-w)/2,y+(side-h)/2,w,h)
