@@ -356,7 +356,7 @@ async function readPhoto(file){
       ctx.fillStyle='#fffaf1';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(picture,0,0,canvas.width,canvas.height)
       return canvas.toDataURL('image/jpeg',quality)
     }
-    return {full:resize(760,.78),thumb:resize(180,.66)}
+    return {full:resize(720,.75),thumb:resize(180,.66)}
   }finally{URL.revokeObjectURL(objectUrl)}
 }
 async function download(title,description,pictures,bg,footer=''){
